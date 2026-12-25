@@ -1,0 +1,17 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>小商家预约系统</title><style>body{font-family:system-ui;max-width:640px;margin:20px auto;padding:0 16px}input,button,select{padding:10px;margin:4px 0;width:100%;box-sizing:border-box}button{background:#1E40AF;color:#fff;border:0;border-radius:8px}.card{border:1px solid #ddd;border-radius:12px;padding:12px;margin:10px 0}</style>
+<h1>小商家预约系统</h1>
+<div class="card"><h3>商家登录/注册</h3><input id="u" placeholder="账号"><input id="p" type="password" placeholder="密码"><button onclick="auth('login')">登录</button><button onclick="auth('register')">注册</button></div>
+<div class="card"><h3>添加服务</h3><input id="sn" placeholder="服务名 如:拿铁"><input id="sp" type="number" placeholder="价格"><button onclick="addService()">添加</button></div>
+<div class="card"><h3>服务列表 / 预约</h3><div id="list"></div><input id="cn" placeholder="你的名字"><input id="cp" placeholder="手机号"><input id="ct" type="datetime-local"></div>
+<div class="card"><h3>我的预约(商家)</h3><button onclick="loadBookings()">刷新</button><div id="bks"></div></div>
+<script>
+let token=localStorage.getItem('t')||'';
+const api=(m,p,b)=>fetch(p,{method:m,headers:{'Content-Type':'application/json','x-token':token},body:b?JSON.stringify(b):undefined}).then(r=>r.json());
+async function auth(k){const r=await api('POST','/api/'+k,{username:u.value,password:p.value});if(r.token){token=r.token;localStorage.setItem('t',token);alert('登录成功')}else alert(r.err||'注册成功,请登录')}
+async function addService(){const r=await api('POST','/api/services',{name:sn.value,price:+sp.value});alert(r.err||'已添加');load()}
+async function load(){const s=await api('GET','/api/services');list.innerHTML=s.map(x=>`<div>${x.name} ¥${x.price} <button onclick="book('${x.id}')">预约</button></div>`).join('')||'暂无服务'}
+async function book(id){const r=await api('POST','/api/bookings',{serviceId:id,customer:cn.value,phone:cp.value,time:ct.value});alert(r.err||'预约成功')}
+async function loadBookings(){const s=await api('GET','/api/bookings');bks.innerHTML=Array.isArray(s)?s.map(x=>`<div>${x.customer} ${x.phone} ${x.time} ${x.status}</div>`).join('')||'暂无':s.err}
+load();
+</script></html>
