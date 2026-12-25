@@ -1,47 +1,60 @@
-// 中等全栈项目: 小商家预约系统 (登录+服务管理+客户预约+数据持久化)
+// 中型全栈: 小商城 (商品/购物车/订单/库存/商家后台/幂等下单)
 const http=require('http'),fs=require('fs'),path=require('path'),crypto=require('crypto');
 const DB=path.join(__dirname,'db.json');
-let db={users:{},services:[],bookings:[]};
+let db={users:{},products:[],orders:[],idem:{}};
 try{db=JSON.parse(fs.readFileSync(DB,'utf8'))}catch(e){}
 const save=()=>fs.writeFileSync(DB,JSON.stringify(db,null,2));
 const hash=p=>crypto.createHash('sha256').update(p).digest('hex');
 const sessions={};
-function send(res,code,obj){res.writeHead(code,{'Content-Type':'application/json'});res.end(JSON.stringify(obj));}
-function body(req){return new Promise(r=>{let d='';req.on('data',c=>d+=c);req.on('end',()=>{try{r(JSON.parse(d||'{}'))}catch(e){r(null)}});});}
+const send=(res,c,o)=>{res.writeHead(c,{'Content-Type':'application/json'});res.end(JSON.stringify(o));};
+const body=req=>new Promise(r=>{let d='';req.on('data',c=>d+=c);req.on('end',()=>{try{r(JSON.parse(d||'{}'))}catch(e){r(null)}});});
 const server=http.createServer(async(req,res)=>{
   const u=new URL(req.url,'http://x'),m=req.method;
   if(m==='GET'&&u.pathname==='/'){res.writeHead(200,{'Content-Type':'text/html;charset=utf-8'});return res.end(fs.readFileSync(path.join(__dirname,'index.html')));}
-  const b=await body(req); if(b===null)return send(res,400,{err:'JSON不合法'});
-  const token=req.headers['x-token'], user=sessions[token];
+  const b=await body(req);if(b===null)return send(res,400,{err:'JSON不合法'});
+  const user=sessions[req.headers['x-token']];
   if(m==='POST'&&u.pathname==='/api/register'){
     if(!b.username||!b.password||b.password.length<6)return send(res,400,{err:'账号必填,密码至少6位'});
     if(db.users[b.username])return send(res,409,{err:'用户已存在'});
-    db.users[b.username]=hash(b.password);save();return send(res,201,{ok:1});}
+    db.users[b.username]={pw:hash(b.password),role:b.role==='merchant'?'merchant':'customer'};save();return send(res,201,{ok:1});}
   if(m==='POST'&&u.pathname==='/api/login'){
-    if(db.users[b.username]!==hash(b.password||''))return send(res,401,{err:'账号或密码错误'});
-    const t=crypto.randomUUID();sessions[t]=b.username;return send(res,200,{token:t});}
-  if(m==='GET'&&u.pathname==='/api/services')return send(res,200,db.services);
-  if(m==='POST'&&u.pathname==='/api/services'){
+    const rec=db.users[b.username];
+    if(!rec||rec.pw!==hash(b.password||''))return send(res,401,{err:'账号或密码错误'});
+    const t=crypto.randomUUID();sessions[t]=b.username;return send(res,200,{token:t,role:rec.role});}
+  if(m==='GET'&&u.pathname==='/api/products'){
+    const q=(u.searchParams.get('q')||'').toLowerCase();
+    return send(res,200,db.products.filter(p=>p.name.toLowerCase().includes(q)));}
+  if(m==='POST'&&u.pathname==='/api/products'){
+    if(!user||db.users[user].role!=='merchant')return send(res,403,{err:'仅商家可上架'});
+    if(!b.name||!(b.price>0)||!(b.stock>=0))return send(res,400,{err:'商品信息不全'});
+    const p={id:crypto.randomUUID(),owner:user,name:String(b.name).slice(0,60),price:Number(b.price),stock:Math.floor(b.stock)};
+    db.products.push(p);save();return send(res,201,p);}
+  if(m==='POST'&&u.pathname==='/api/orders'){
     if(!user)return send(res,401,{err:'未登录'});
-    if(!b.name||!(b.price>=0))return send(res,400,{err:'服务名和价格必填'});
-    const s={id:crypto.randomUUID(),owner:user,name:String(b.name).slice(0,50),price:Number(b.price)};
-    db.services.push(s);save();return send(res,201,s);}
-  if(m==='POST'&&u.pathname==='/api/bookings'){
-    if(!b.serviceId||!b.customer||!b.phone||!b.time)return send(res,400,{err:'预约信息不全'});
-    if(!/^1\d{10}$/.test(b.phone))return send(res,400,{err:'手机号不合法'});
-    if(!db.services.find(s=>s.id===b.serviceId))return send(res,404,{err:'服务不存在'});
-    const bk={id:crypto.randomUUID(),serviceId:b.serviceId,customer:String(b.customer).slice(0,30),phone:b.phone,time:b.time,status:'pending'};
-    db.bookings.push(bk);save();return send(res,201,bk);}
-  if(m==='GET'&&u.pathname==='/api/bookings'){
+    const key=b.idempotencyKey; if(!key)return send(res,400,{err:'缺少幂等键'});
+    if(db.idem[key])return send(res,200,db.orders.find(o=>o.id===db.idem[key]));
+    if(!Array.isArray(b.items)||!b.items.length)return send(res,400,{err:'购物车为空'});
+    let total=0;const lines=[];
+    for(const it of b.items){
+      const p=db.products.find(x=>x.id===it.productId);
+      if(!p)return send(res,404,{err:'商品不存在'});
+      if(!(it.qty>0)||p.stock<it.qty)return send(res,409,{err:p.name+'库存不足'});
+      total+=p.price*it.qty;lines.push({productId:p.id,name:p.name,price:p.price,qty:it.qty});}
+    for(const l of lines)db.products.find(x=>x.id===l.productId).stock-=l.qty;
+    const o={id:crypto.randomUUID(),buyer:user,lines,total:+total.toFixed(2),status:'pending',createdAt:new Date().toISOString()};
+    db.orders.push(o);db.idem[key]=o.id;save();return send(res,201,o);}
+  if(m==='GET'&&u.pathname==='/api/orders'){
     if(!user)return send(res,401,{err:'未登录'});
-    const mine=db.services.filter(s=>s.owner===user).map(s=>s.id);
-    return send(res,200,db.bookings.filter(x=>mine.includes(x.serviceId)));}
-  if(m==='PATCH'&&u.pathname.startsWith('/api/bookings/')){
+    const role=db.users[user].role;
+    return send(res,200,role==='merchant'?db.orders:db.orders.filter(o=>o.buyer===user));}
+  if(m==='PATCH'&&u.pathname.startsWith('/api/orders/')){
     if(!user)return send(res,401,{err:'未登录'});
-    const bk=db.bookings.find(x=>x.id===u.pathname.split('/')[3]);
-    if(!bk)return send(res,404,{err:'预约不存在'});
-    if(!['confirmed','cancelled','done'].includes(b.status))return send(res,400,{err:'状态不合法'});
-    bk.status=b.status;save();return send(res,200,bk);}
+    const o=db.orders.find(x=>x.id===u.pathname.split('/')[3]);
+    if(!o)return send(res,404,{err:'订单不存在'});
+    const flow={pending:['paid','cancelled'],paid:['shipped'],shipped:['done'],cancelled:[],done:[]};
+    if(!flow[o.status].includes(b.status))return send(res,409,{err:'状态流转不合法:'+o.status+'->'+b.status});
+    if(b.status==='cancelled')for(const l of o.lines){const p=db.products.find(x=>x.id===l.productId);if(p)p.stock+=l.qty;}
+    o.status=b.status;save();return send(res,200,o);}
   send(res,404,{err:'接口不存在'});
 });
 if(require.main===module)server.listen(process.env.PORT||3000,()=>console.log('running'));
