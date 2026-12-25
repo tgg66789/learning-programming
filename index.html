@@ -1,18 +1,43 @@
 <!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>小商城</title><style>body{font-family:system-ui;max-width:680px;margin:20px auto;padding:0 16px}input,button{padding:10px;margin:4px 0;width:100%;box-sizing:border-box}button{background:#1E40AF;color:#fff;border:0;border-radius:8px}.card{border:1px solid #ddd;border-radius:12px;padding:12px;margin:10px 0}</style>
-<h1>小商城</h1>
-<div class="card"><h3>登录/注册</h3><input id="u" placeholder="账号"><input id="p" type="password" placeholder="密码"><button onclick="auth('login')">登录</button><button onclick="auth('register')">注册顾客</button></div>
-<div class="card"><h3>商品</h3><input id="q" placeholder="搜索" oninput="load()"><div id="list"></div></div>
-<div class="card"><h3>购物车</h3><div id="cart"></div><button onclick="checkout()">下单</button></div>
-<div class="card"><h3>我的订单</h3><button onclick="orders()">刷新</button><div id="os"></div></div>
+<title>山茶小铺 · 精选好物</title>
+<style>
+*{box-sizing:border-box;margin:0}body{font-family:system-ui,-apple-system,"PingFang SC",sans-serif;background:#FFF8F0;color:#2B2118}
+.hero{background:linear-gradient(135deg,#7C2D12,#D97706 55%,#F59E0B);color:#fff;padding:56px 20px 44px;text-align:center}
+.hero h1{font-size:clamp(34px,7vw,56px);letter-spacing:2px}.hero p{opacity:.92;margin-top:10px;font-size:clamp(15px,3vw,19px)}
+.hero .cta{display:inline-block;margin-top:22px;background:#fff;color:#9A3412;font-weight:700;padding:13px 34px;border-radius:999px;text-decoration:none;box-shadow:0 8px 24px rgba(0,0,0,.18)}
+.wrap{max-width:960px;margin:0 auto;padding:20px 16px 60px}
+.search{width:100%;padding:14px 18px;border:2px solid #FED7AA;border-radius:999px;font-size:16px;outline:none;background:#fff}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:16px;margin-top:18px}
+.card{background:#fff;border-radius:18px;padding:20px;box-shadow:0 4px 18px rgba(124,45,18,.08);transition:.2s}
+.card:hover{transform:translateY(-3px);box-shadow:0 10px 26px rgba(124,45,18,.14)}
+.card .emoji{font-size:44px}.card h3{margin:10px 0 6px;font-size:18px}.price{color:#EA580C;font-size:22px;font-weight:800}
+.stock{color:#A8A29E;font-size:13px;margin:4px 0 12px}
+button{background:#EA580C;color:#fff;border:0;border-radius:999px;padding:11px 0;width:100%;font-size:15px;font-weight:600;cursor:pointer}
+button:active{transform:scale(.98)}
+.panel{background:#fff;border-radius:18px;padding:20px;margin-top:18px;box-shadow:0 4px 18px rgba(124,45,18,.08)}
+.panel h3{margin-bottom:12px}input{width:100%;padding:12px 14px;margin:5px 0;border:1.5px solid #E7E5E4;border-radius:12px;font-size:15px}
+.ghost{background:#FFF7ED;color:#9A3412;border:1.5px solid #FED7AA}
+.empty{text-align:center;color:#A8A29E;padding:36px 0}
+.badge{display:inline-block;background:#FFEDD5;color:#9A3412;font-size:12px;padding:3px 10px;border-radius:999px;margin-bottom:8px}
+</style>
+<div class="hero"><div class="badge">✦ 新店开业 · 全场精选</div><h1>山茶小铺</h1><p>把日子过成喜欢的样子 · 好物严选，闭眼入</p><a class="cta" href="#shop">立即逛逛 ↓</a></div>
+<div class="wrap" id="shop">
+<input class="search" id="q" placeholder="🔍 搜你想要的好物…" oninput="load()">
+<div class="grid" id="list"></div>
+<div class="panel"><h3>🛒 购物车</h3><div id="cart">空空如也，去挑点好物吧</div><button onclick="checkout()" style="margin-top:12px">下单结算</button></div>
+<div class="panel"><h3>👤 账号</h3><input id="u" placeholder="账号"><input id="p" type="password" placeholder="密码"><button onclick="auth('login')">登录</button><button class="ghost" onclick="auth('register')" style="margin-top:8px">注册新账号</button></div>
+<div class="panel"><h3>📦 我的订单</h3><button class="ghost" onclick="orders()">刷新订单</button><div id="os" style="margin-top:10px"></div></div>
+</div>
 <script>
 let token=localStorage.getItem('t')||'',cart={};
 const api=(m,p,b)=>fetch(p,{method:m,headers:{'Content-Type':'application/json','x-token':token},body:b?JSON.stringify(b):undefined}).then(r=>r.json());
+const icons=['🍵','☕','🍯','🧸','🕯️','🌿','🍪','🎁'];
 async function auth(k){const r=await api('POST','/api/'+k,{username:u.value,password:p.value});if(r.token){token=r.token;localStorage.setItem('t',token);alert('登录成功')}else alert(r.err||'注册成功,请登录')}
-async function load(){const s=await api('GET','/api/products?q='+encodeURIComponent(q.value));list.innerHTML=s.map(x=>`<div>${x.name} ¥${x.price} 库存${x.stock} <button onclick="add('${x.id}','${x.name}')">加入购物车</button></div>`).join('')||'暂无商品'}
-function add(id,name){cart[id]=(cart[id]||0)+1;cartEl()}
-function cartEl(){document.getElementById('cart').textContent=Object.entries(cart).map(([k,v])=>k.slice(0,6)+' x'+v).join(', ')||'空'}
-async function checkout(){const items=Object.entries(cart).map(([productId,qty])=>({productId,qty}));const r=await api('POST','/api/orders',{items,idempotencyKey:Date.now()+''});alert(r.err||('下单成功 ¥'+r.total));cart={};cartEl();load()}
-async function orders(){const s=await api('GET','/api/orders');os.innerHTML=Array.isArray(s)?s.map(x=>`<div>${x.id.slice(0,8)} ¥${x.total} ${x.status}</div>`).join('')||'暂无':s.err}
+async function load(){const s=await api('GET','/api/products?q='+encodeURIComponent(q.value));
+list.innerHTML=s.length?s.map((x,i)=>`<div class="card"><div class="emoji">${icons[i%icons.length]}</div><h3>${x.name}</h3><div class="price">¥${x.price}</div><div class="stock">库存 ${x.stock} 件</div><button onclick="add('${x.id}')">加入购物车</button></div>`).join(''):'<div class="empty">暂无商品，商家上架后这里会很热闹 ✨</div>'}
+function add(id){cart[id]=(cart[id]||0)+1;cartEl()}
+function cartEl(){document.getElementById('cart').textContent=Object.keys(cart).length?Object.entries(cart).map(([k,v])=>'商品 '+k.slice(0,6)+' × '+v).join('，'):'空空如也，去挑点好物吧'}
+async function checkout(){const items=Object.entries(cart).map(([productId,qty])=>({productId,qty}));if(!items.length)return alert('购物车是空的');const r=await api('POST','/api/orders',{items,idempotencyKey:Date.now()+''});alert(r.err||('下单成功 ¥'+r.total));cart={};cartEl();load()}
+async function orders(){const s=await api('GET','/api/orders');os.innerHTML=Array.isArray(s)?(s.map(x=>`<div>订单 ${x.id.slice(0,8)} · ¥${x.total} · ${x.status}</div>`).join('')||'暂无订单'):s.err}
 load();cartEl();
 </script></html>
