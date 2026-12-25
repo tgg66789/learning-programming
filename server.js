@@ -3,24 +3,37 @@ const http=require('http'),fs=require('fs'),path=require('path'),crypto=require(
 const DB=path.join(__dirname,'db.json');
 let db={users:{},products:[],orders:[],idem:{}};
 try{db=JSON.parse(fs.readFileSync(DB,'utf8'))}catch(e){}
-const save=()=>fs.writeFileSync(DB,JSON.stringify(db,null,2));
-const hash=p=>crypto.createHash('sha256').update(p).digest('hex');
-const sessions={};
+// 原子写: 先写临时文件再 rename 覆盖, 崩溃时不会留下写一半的 JSON
+const save=()=>{const tmp=DB+'.tmp';fs.writeFileSync(tmp,JSON.stringify(db,null,2));fs.renameSync(tmp,DB);};
+// 密码哈希: scrypt + 每用户随机盐 (Node 内置, 作用同 bcrypt: 慢哈希抗暴力破解)
+const hash=p=>{const salt=crypto.randomBytes(16).toString('hex');return 'scrypt$'+salt+'$'+crypto.scryptSync(p,salt,64).toString('hex');};
+const verify=(p,stored)=>{
+  if(typeof stored==='string'&&stored.startsWith('scrypt$')){
+    const[,salt,h]=stored.split('$');
+    const calc=crypto.scryptSync(p,salt,64);
+    return calc.length===Buffer.from(h,'hex').length&&crypto.timingSafeEqual(calc,Buffer.from(h,'hex'));}
+  return stored===crypto.createHash('sha256').update(p).digest('hex');}; // 兼容旧账号, 登录成功后自动升级
+const TOKEN_TTL_MS=Number(process.env.TOKEN_TTL_MS||24*60*60*1000); // Token 有效期 24 小时
+const sessions={}; // token -> {user, exp}
 const send=(res,c,o)=>{res.writeHead(c,{'Content-Type':'application/json'});res.end(JSON.stringify(o));};
 const body=req=>new Promise(r=>{let d='';req.on('data',c=>d+=c);req.on('end',()=>{try{r(JSON.parse(d||'{}'))}catch(e){r(null)}});});
 const server=http.createServer(async(req,res)=>{
   const u=new URL(req.url,'http://x'),m=req.method;
   if(m==='GET'&&u.pathname==='/'){res.writeHead(200,{'Content-Type':'text/html;charset=utf-8'});return res.end(fs.readFileSync(path.join(__dirname,'index.html')));}
   const b=await body(req);if(b===null)return send(res,400,{err:'JSON不合法'});
-  const user=sessions[req.headers['x-token']];
+  const sess=sessions[req.headers['x-token']];
+  const user=sess&&sess.exp>Date.now()?sess.user:null;
+  if(sess&&!user)delete sessions[req.headers['x-token']]; // 过期 Token 直接失效
   if(m==='POST'&&u.pathname==='/api/register'){
     if(!b.username||!b.password||b.password.length<6)return send(res,400,{err:'账号必填,密码至少6位'});
     if(db.users[b.username])return send(res,409,{err:'用户已存在'});
     db.users[b.username]={pw:hash(b.password),role:b.role==='merchant'?'merchant':'customer'};save();return send(res,201,{ok:1});}
   if(m==='POST'&&u.pathname==='/api/login'){
     const rec=db.users[b.username];
-    if(!rec||rec.pw!==hash(b.password||''))return send(res,401,{err:'账号或密码错误'});
-    const t=crypto.randomUUID();sessions[t]=b.username;return send(res,200,{token:t,role:rec.role});}
+    if(!rec||!verify(b.password||'',rec.pw))return send(res,401,{err:'账号或密码错误'});
+    if(!rec.pw.startsWith('scrypt$')){rec.pw=hash(b.password);save();} // 旧 SHA-256 哈希自动升级为 scrypt
+    const t=crypto.randomUUID();sessions[t]={user:b.username,exp:Date.now()+TOKEN_TTL_MS};
+    return send(res,200,{token:t,role:rec.role,expiresIn:TOKEN_TTL_MS/1000});}
   if(m==='GET'&&u.pathname==='/api/products'){
     const q=(u.searchParams.get('q')||'').toLowerCase();
     return send(res,200,db.products.filter(p=>p.name.toLowerCase().includes(q)));}
